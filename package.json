@@ -1,0 +1,11 @@
+{
+  "name": "ff-item-library",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15"
+  },
+  "devDependencies": {
+    "@netlify/functions": "^7.1.1"
+  }
+}

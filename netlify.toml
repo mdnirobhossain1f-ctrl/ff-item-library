@@ -1,0 +1,4 @@
+[build]
+  # The page is static and the backend runs as Netlify Functions, so there is nothing to build.
+  command = "echo 'No build step needed'"
+  publish = "public"

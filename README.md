@@ -31,19 +31,18 @@ Then visit `http://YOUR-DEVICE-IP:8000` from the other device.
 
 The first start downloads the item list (about 9 MB), so give it a few seconds. It is saved in the `ff_cache` folder, so later starts are fast.
 
-## Host online
-Netlify cannot run this because it only hosts static sites. Use Render, Railway or PythonAnywhere.
+## Host online (Netlify)
+This repo is set up to run on Netlify:
 
-Files needed in your GitHub repo: `ff_library.py`, `requirements.txt`, `Procfile`.
+- `public/index.html` is the website page.
+- `netlify/functions/api.mts` answers the item search, status, "Check now" and image download requests.
+- `netlify/functions/check-items.mts` checks for new items every 10 minutes (on the live site).
+- The item list and the "new items" state are saved in Netlify Blobs, so nothing is lost between visits.
+- **Download ZIP** is built inside the visitor's browser (up to 500 images), so it is not limited by server time or size limits.
 
-**Render.com**
-1. New > Web Service, and connect your repo.
-2. Build command: `pip install -r requirements.txt`
-3. Start command: `python ff_library.py`
+Push to the `main` branch and Netlify deploys it. `netlify.toml` sets everything up, so no build command is needed.
 
-**Railway.app**: connect the repo and it reads the `Procfile`.
-
-The script listens on the host's `PORT` automatically. Free plans may sleep when nobody visits, so the first load can be slow.
+You can still run the Python version (`ff_library.py`) on your own computer, or on Render / Railway / PythonAnywhere (they read the `Procfile`).
 
 ## Settings
 Set these as environment variables, or edit the top of `ff_library.py`:
