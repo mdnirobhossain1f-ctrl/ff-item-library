@@ -1,0 +1,4 @@
+node_modules/
+ff_cache/
+.netlify/*
+!.netlify/results.md
