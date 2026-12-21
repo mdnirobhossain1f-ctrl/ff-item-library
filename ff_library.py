@@ -31,8 +31,10 @@ HOST = os.environ.get("HOST", "0.0.0.0" if "PORT" in os.environ else "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8000"))
 UPDATE_EVERY = 600           # auto check every 10 minutes
 PAGE_SIZE = 60
-ZIP_LIMIT = 500              # images per ZIP
-CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ff_cache")
+SERVERLESS = bool(os.environ.get("VERCEL"))
+ZIP_LIMIT = 100 if SERVERLESS else 500   # images per ZIP (Vercel allows 4.5 MB replies)
+CACHE = "/tmp/ff_cache" if SERVERLESS else os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "ff_cache")
 
 CATS = {
     "all": None, "new": None,
@@ -133,6 +135,16 @@ def _update():
     state["checked"] = int(time.time())
     if state["error"]:
         print(state["error"])
+
+
+def ensure_fresh():
+    """On Vercel there is no background thread, so check on requests instead."""
+    if not SERVERLESS:
+        return
+    if not state["items"]:
+        load_cache()
+    if not state["items"] or time.time() - state["checked"] > UPDATE_EVERY:
+        update()
 
 
 def updater():
@@ -306,6 +318,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
+        if url.path.startswith(("/api/", "/zip", "/image")):
+            ensure_fresh()
         if url.path == "/":
             head = f"<script>const CATS={json.dumps(list(CATS))},LIMIT={ZIP_LIMIT};</script>"
             page = PAGE.replace("<script>", head + "<script>", 1)
