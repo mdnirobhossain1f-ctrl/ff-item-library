@@ -318,29 +318,33 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        if url.path.startswith(("/api/", "/zip", "/image")):
+        # On Vercel the real address arrives as ?path=/... (see vercel.json)
+        route = q.pop("path", [None])[0] or url.path
+        if route in ("/api/index", "/api/index.py", ""):
+            route = "/"
+        if route.startswith(("/api/", "/zip", "/image")):
             ensure_fresh()
-        if url.path == "/":
+        if route == "/":
             head = f"<script>const CATS={json.dumps(list(CATS))},LIMIT={ZIP_LIMIT};</script>"
             page = PAGE.replace("<script>", head + "<script>", 1)
             self.send(page.encode(), "text/html; charset=utf-8")
-        elif url.path == "/api/status":
+        elif route == "/api/status":
             self.json({"total": len(state["items"]), "updated": state["updated"],
                        "checked": state["checked"], "error": state["error"],
                        "added": state["added"]})
-        elif url.path == "/api/check":
+        elif route == "/api/check":
             if time.time() - state["checked"] > 20:
                 update()
             self.json({"total": len(state["items"]), "updated": state["updated"],
                        "checked": state["checked"], "error": state["error"],
                        "added": state["added"]})
-        elif url.path == "/api/items":
+        elif route == "/api/items":
             found = search(q)
             n = q.get("page", ["0"])[0]
             start = (int(n) if n.isdigit() else 0) * PAGE_SIZE
             self.json({"total": len(found), "size": PAGE_SIZE,
                        "items": [public(x) for x in found[start:start + PAGE_SIZE]]})
-        elif url.path == "/image":
+        elif route == "/image":
             wanted = q.get("id", [""])[0]
             item = next((x for x in state["items"] if x["itemID"] == wanted), None)
             got = item and fetch_image(item)
@@ -348,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(got[1], "image/png", got[0])
             else:
                 self.text("No image for this item", 404)
-        elif url.path == "/zip":
+        elif route == "/zip":
             self.send_zip(q)
         else:
             self.text("Not found", 404)
