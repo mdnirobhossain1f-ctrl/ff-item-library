@@ -36,21 +36,37 @@ ZIP_LIMIT = 100 if SERVERLESS else 500   # images per ZIP (Vercel allows 4.5 MB 
 CACHE = "/tmp/ff_cache" if SERVERLESS else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "ff_cache")
 
+# key: (label, {"coll": collectionType values, "type": itemType values})
 CATS = {
-    "all": None, "new": None,
-    "avatars": ("collectionType", "HEADPIC"),
-    "banners": ("collectionType", "BANNER"),
-    "characters": ("itemType", "AVATAR"),
-    "clothes": ("itemType", "CLOTHES"),
-    "bundles": ("itemType", "BUNDLE"),
-    "weapons": ("collectionType", "WEAPON_SKIN"),
-    "emotes": ("collectionType", "EMOTE"),
-    "pets": ("itemType", "PET"),
-    "vehicles": ("collectionType", "VEHICLE_SKIN"),
-    "parachutes": ("collectionType", "PARACHUTE"),
-    "backpacks": ("collectionType", "GAMEBAG"),
-    "crates": ("itemType", "TREASUREBOX"),
+    "all": ("All", None),
+    "new": ("New", None),
+    "favorites": ("Favorites", None),
+    "avatars": ("Avatars", {"coll": {"HEADPIC", "AVATAR_FRAME"}}),
+    "banners": ("Banners", {"coll": {"BANNER"}}),
+    "characters": ("Characters", {"type": {"AVATAR"}}),
+    "clothes": ("Clothes", {"type": {"CLOTHES"}}),
+    "bundles": ("Bundles", {"type": {"BUNDLE", "OPTIONAL_BUNDLE"}}),
+    "weapons": ("Weapons", {"coll": {"WEAPON_SKIN"}}),
+    "emotes": ("Emotes", {"coll": {"EMOTE", "SUPER_EMOTE", "TRANSFORM_EMOTE", "GROUPANIM"}}),
+    "pets": ("Pets", {"type": {"PET", "SPARK_PET"}}),
+    "vehicles": ("Vehicles", {"coll": {"VEHICLE_SKIN"}}),
+    "skates": ("Skateboards", {"coll": {"SKATE"}}),
+    "parachutes": ("Parachutes", {"coll": {"PARACHUTE"}}),
+    "backpacks": ("Backpacks", {"coll": {"GAMEBAG"}}),
+    "crates": ("Crates", {"coll": {"LOOTBOX"}, "type": {"TREASUREBOX", "LOADOUTBOX"}}),
+    "titles": ("Titles", {"coll": {"TITLE"}}),
+    "pins": ("Pins", {"coll": {"PIN"}}),
+    "music": ("Music", {"coll": {"MUSIC"}}),
+    "chat": ("Quick chat", {"coll": {"QUICK_CHAT"}}),
+    "photos": ("Photo items", {"coll": {"PHOTO_STICKER", "PHOTO_GROUP_TEMPLATE", "PHOTO_FRAME"},
+                               "type": {"STICKER"}}),
+    "effects": ("Effects", {"coll": {"FLIGHT", "FINAL_SHOT", "FINISH_MOVE", "LOADING_CARD",
+                                     "SKILL_SKIN", "ACTION_FIRST_AID_KIT", "ACTION_FALL",
+                                     "ACTION_CROSS_WINDOW"}, "type": {"TAILOR_EFFECT"}}),
+    "fragments": ("Fragments", {"type": {"DEBRIS", "EP_DEBRIS"}}),
 }
+RARITY = {"WHITE": 0, "GREEN": 1, "BLUE": 2, "PURPLE": 3, "PURPLE_PLUS": 4,
+          "ORANGE": 5, "ORANGE_PLUS": 6, "RED": 7}
 
 HIDE_IN_ALL = {"DEBRIS", "TREASUREBOX", "VIRTUAL", "OPTIONAL_BUNDLE"}  # still searchable
 state = {"items": [], "new": set(), "updated": 0, "checked": 0, "error": "", "added": 0}
@@ -85,7 +101,9 @@ def use(items):
     for x in items:
         counts[x.get("icon")] = counts.get(x.get("icon"), 0) + 1
     generic = lambda x: counts[x.get("icon")] > 20 or x.get("icon") == "unname"
-    items.sort(key=lambda x: (generic(x), -int(x["itemID"])))
+    for x in items:
+        x["_g"] = generic(x)
+    items.sort(key=lambda x: (x["_g"], -int(x["itemID"])))
     state["items"] = items
 
 
@@ -156,20 +174,32 @@ def updater():
 def search(q):
     one = lambda k: q.get(k, [""])[0]
     cat, text, rare = one("cat") or "all", one("q").lower().strip(), one("rare")
-    rule = CATS.get(cat)
+    ids = {i for i in one("ids").split(",") if i}
+    rule = CATS.get(cat, (0, None))[1]
+    hide = one("hide") != "0"
     out = []
     for x in state["items"]:
-        if cat == "all" and not text and x.get("itemType") in HIDE_IN_ALL:
+        if cat == "favorites" and x["itemID"] not in ids:
+            continue
+        if cat == "all" and hide and not text and x.get("itemType") in HIDE_IN_ALL:
             continue
         if cat == "new" and x["itemID"] not in state["new"]:
             continue
-        if rule and x.get(rule[0]) != rule[1]:
+        if rule and not (x.get("collectionType") in rule.get("coll", ()) or
+                         x.get("itemType") in rule.get("type", ())):
             continue
         if rare and x.get("Rare") != rare:
             continue
         if text and text not in f'{x["itemID"]} {x.get("description", "")} {x.get("icon", "")}'.lower():
             continue
         out.append(x)
+    sort = one("sort")
+    if sort == "old":
+        out.sort(key=lambda x: (x["_g"], int(x["itemID"])))
+    elif sort == "az":
+        out.sort(key=lambda x: (x["_g"], (x.get("description") or "~").lower()))
+    elif sort == "rare":
+        out.sort(key=lambda x: (x["_g"], -RARITY.get(x.get("Rare"), -1), -int(x["itemID"])))
     return out
 
 
@@ -202,87 +232,150 @@ def fetch_image(x):
 
 PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090a10">
 <title>NIROB FF Library</title><style>
-:root{--bg:#090a10;--card:#141622;--line:#262a3d;--text:#eef0f8;--dim:#8d93ab;--a:#ffb020;--b:#ff4d2e}
+:root{--bg:#07080d;--card:#12141f;--card2:#191c2b;--line:#252941;--text:#eef0f8;--dim:#8d93ab;--a:#ffb020;--b:#ff4d2e;--min:110px}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:radial-gradient(900px 400px at 50% -100px,#3a1c0c,transparent),var(--bg);color:var(--text);font:15px system-ui,sans-serif;min-height:100vh}
-.wrap{max-width:1100px;margin:auto;padding:18px 14px 50px}
-h1{font-size:clamp(26px,7vw,44px);font-weight:900;font-style:italic;text-align:center;background:linear-gradient(90deg,var(--a),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:4px}
-#info{text-align:center;color:var(--dim);font-size:12px;margin:6px 0 16px}
-.bar{position:sticky;top:0;z-index:2;background:#090a10ee;backdrop-filter:blur(10px);padding:8px 0}
-.row{display:flex;gap:8px}
-input,select,button{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:11px 14px;font:inherit}
-input{flex:1;min-width:0}input:focus{outline:2px solid var(--a)}
-button{cursor:pointer;font-weight:600}
+html{scroll-behavior:smooth}
+body{background:radial-gradient(1000px 420px at 50% -120px,#41200d,transparent),radial-gradient(600px 300px at 90% 20%,#1d1040 0,transparent),var(--bg);background-attachment:fixed;color:var(--text);font:15px system-ui,sans-serif;min-height:100vh}
+.wrap{max-width:1200px;margin:auto;padding:22px 14px 70px}
+header{text-align:center}
+h1{font-size:clamp(28px,7vw,50px);font-weight:900;font-style:italic;letter-spacing:.5px;background:linear-gradient(90deg,var(--a),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:6px;line-height:1.1}
+.sub{color:var(--dim);font-size:13px;margin-top:4px}
+.pills{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:14px 0 6px}
+.pill{background:#ffffff0d;border:1px solid var(--line);border-radius:30px;padding:6px 14px;font-size:12px;color:var(--dim)}
+.pill b{color:var(--text)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3ecf6e;margin-right:6px;animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.bar{position:sticky;top:0;z-index:5;background:#07080df0;backdrop-filter:blur(12px);padding:10px 0 8px;margin-top:8px}
+.search{position:relative}
+.search input{width:100%;padding-right:42px}
+#clr{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--dim);font-size:18px;padding:6px 10px;display:none}
+input,select,button{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:10px 14px;font:inherit}
+input:focus,select:focus{outline:2px solid var(--a)}
+button{cursor:pointer;font-weight:600;transition:.15s}
+button:hover{border-color:#4a5075}
 .main{background:linear-gradient(90deg,var(--a),var(--b));border:0;color:#190a02}
 .chips{display:flex;gap:7px;overflow-x:auto;padding-top:9px;scrollbar-width:none}
-.chips button{white-space:nowrap;border-radius:30px;padding:7px 14px;text-transform:capitalize;font-size:13px}
+.chips button{white-space:nowrap;border-radius:30px;padding:7px 14px;font-size:13px}
 .chips button.on{background:var(--a);color:#190a02;border-color:var(--a)}
-.tools{display:flex;justify-content:space-between;align-items:center;margin:12px 0;color:var(--dim);font-size:13px;gap:8px}
-#grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(100px,1fr))}
-#grid.wide{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
-.item{position:relative;background:linear-gradient(160deg,#191c2b,var(--c,#20243a) 180%);border:1px solid var(--line);border-bottom:3px solid var(--c,#555);border-radius:14px;padding:8px;cursor:pointer;transition:.15s;overflow:hidden}
-.item:hover{transform:translateY(-4px);box-shadow:0 8px 24px -8px var(--c,#555)}
-.item img{width:100%;aspect-ratio:1;object-fit:contain;display:block}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.tools .count{color:var(--dim);font-size:13px;margin-right:auto}
+.tools select{padding:8px 10px;font-size:13px;border-radius:10px}
+.seg{display:flex}
+.seg button{border-radius:0;padding:8px 12px;font-size:13px}
+.seg button:first-child{border-radius:10px 0 0 10px}.seg button:last-child{border-radius:0 10px 10px 0}
+.seg button.on{background:var(--a);color:#190a02;border-color:var(--a)}
+.chk{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:13px;cursor:pointer}
+.chk input{width:16px;height:16px;padding:0;accent-color:var(--a)}
+.tools .btns{display:flex;gap:8px}
+.tools .btns button{padding:8px 14px;font-size:13px}
+#grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(var(--min),1fr))}
+#grid.wide{grid-template-columns:repeat(auto-fill,minmax(calc(var(--min)*1.7),1fr))}
+.item{position:relative;background:linear-gradient(160deg,var(--card2),var(--c,#20243a) 220%);border:1px solid var(--line);border-bottom:3px solid var(--c,#555);border-radius:14px;padding:8px;cursor:pointer;transition:.18s;overflow:hidden;animation:in .35s both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.item:hover{transform:translateY(-4px);box-shadow:0 10px 26px -10px var(--c,#555)}
+.item img{width:100%;aspect-ratio:1;object-fit:contain;display:block;background:#0006;border-radius:8px}
 .wide .item img{aspect-ratio:11/3}
 .item p{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:6px;text-align:center}
-.tag{position:absolute;top:4px;left:4px;background:var(--b);border-radius:6px;font-size:9px;font-weight:800;padding:2px 5px}
-#more{display:block;margin:20px auto}
-dialog{margin:auto;width:min(420px,94vw);background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:20px;padding:20px;text-align:center}
+.tag{position:absolute;top:5px;left:5px;background:var(--b);border-radius:6px;font-size:9px;font-weight:800;padding:2px 6px}
+.heart{position:absolute;top:4px;right:6px;color:#ff4d6d;font-size:16px;text-shadow:0 0 6px #000}
+#end{text-align:center;color:var(--dim);font-size:13px;padding:26px 0}
+#top{position:fixed;right:16px;bottom:20px;width:46px;height:46px;border-radius:50%;padding:0;font-size:20px;display:none;z-index:6}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,90px);background:linear-gradient(90deg,var(--a),var(--b));color:#190a02;font-weight:700;padding:12px 20px;border-radius:30px;transition:.3s;z-index:9;max-width:92vw;text-align:center}
+#toast.show{transform:translate(-50%,0)}
+dialog{margin:auto;width:min(440px,94vw);background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:22px;padding:20px;text-align:center}
 dialog::backdrop{background:#000c;backdrop-filter:blur(5px)}
-dialog img{width:100%;max-height:260px;object-fit:contain;margin-bottom:12px}
+dialog img{width:100%;max-height:300px;object-fit:contain;margin-bottom:12px;background:#0006;border-radius:14px}
+dialog h2{font-size:19px}
 dialog p{color:var(--dim);margin:8px 0;font-size:13px;overflow-wrap:anywhere}
-dialog .row{justify-content:center;flex-wrap:wrap;margin-top:12px}
-#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,90px);background:linear-gradient(90deg,var(--a),var(--b));color:#190a02;font-weight:700;padding:12px 20px;border-radius:30px;transition:.3s;z-index:9;max-width:92vw;text-align:center}#toast.show{transform:translate(-50%,0)}
-footer{text-align:center;color:var(--dim);font-size:11px;margin-top:30px}
+.meta{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin:10px 0}
+.meta span{background:#ffffff0f;border-radius:8px;padding:4px 9px;font-size:11px;color:var(--dim)}
+dialog .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+dialog .row button{padding:9px 14px;font-size:14px}
+footer{text-align:center;color:var(--dim);font-size:11px;margin-top:20px}
 </style></head><body><div class="wrap">
-<h1>NIROB FF LIBRARY</h1><div id="info">Loading...</div>
-<div class="bar"><div class="row">
-<input id="q" type="search" placeholder="Search name, icon or item ID">
-<select id="rare"><option value="">All rare</option></select></div>
+<header><h1>NIROB FF LIBRARY</h1><div class="sub">Free Fire items, icons, banners and avatars</div>
+<div class="pills"><span class="pill"><b id="pt">0</b> items</span><span class="pill"><b id="pn">0</b> new</span>
+<span class="pill"><span class="dot"></span>Auto check <b>on</b> · <span id="pc">...</span></span></div></header>
+<div class="bar"><div class="search"><input id="q" type="search" placeholder="Search name, icon or item ID"><button id="clr">&times;</button></div>
 <div class="chips" id="chips"></div></div>
-<div class="tools"><span id="count"></span><span><button id="chk">Check now</button> <button class="main" id="zip">Download ZIP</button></span></div>
-<div id="grid"></div><button id="more" hidden>Load more</button>
+<div class="tools"><span class="count" id="count"></span>
+<select id="sort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="az">Name A-Z</option><option value="rare">Rarity</option></select>
+<select id="rare"><option value="">All rarity</option></select>
+<div class="seg" id="size"><button data-s="s">S</button><button data-s="m">M</button><button data-s="l">L</button></div>
+<label class="chk"><input type="checkbox" id="hide">Hide placeholders</label>
+<div class="btns"><button id="chk">Check now</button><button class="main" id="zip">Download ZIP</button></div></div>
+<div id="grid"></div><div id="end"></div>
 <footer>Fan-made library. Game assets belong to Garena. Item data: 0xMe/ItemID2.</footer></div>
-<div id="toast"></div><dialog id="box"><img id="bimg" alt=""><h2 id="bname"></h2><p id="babout"></p><p id="bmeta"></p>
-<div class="row"><button id="copy">Copy ID</button><button class="main" id="save">Download</button><button id="close">Close</button></div></dialog>
+<button id="top" title="Back to top">&uarr;</button><div id="toast"></div>
+<dialog id="box"><img id="bimg" alt=""><h2 id="bname"></h2><p id="babout"></p><div class="meta" id="bmeta"></div>
+<div class="row"><button id="fav">&#9825; Favorite</button><button id="copy">Copy ID</button><button class="main" id="save">Download</button><button id="close">Close</button></div></dialog>
 <script>
 const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const colors={WHITE:'#9aa0b4',GREEN:'#3ecf6e',BLUE:'#2f9bff',PURPLE:'#a855f7',PURPLE_PLUS:'#e040fb',ORANGE:'#ff9f1c',ORANGE_PLUS:'#ff7a00',RED:'#ff3b3b'};
-let cat='all',page=0,total=0,ticket=0,current,stamp=0;
-Object.keys(colors).forEach(r=>$('rare').add(new Option(r.replace('_PLUS','+'),r)));
-CATS.forEach(c=>{const b=document.createElement('button');b.textContent=c;b.className=c==cat?'on':'';
- b.onclick=()=>{cat=c;[...$('chips').children].forEach(x=>x.className=x==b?'on':'');load(true)};$('chips').append(b)});
-const params=()=>new URLSearchParams({cat,q:$('q').value,rare:$('rare').value,page});
+const prefs=Object.assign({size:'m',sort:'new',hide:true,rare:''},store.get('prefs',{}));
+let favs=new Set(store.get('favs',[]));
+let cat='all',page=0,total=0,ticket=0,current,stamp=0,loading=false,more=false;
+const els=new Map();
+const savePrefs=()=>store.set('prefs',prefs);
+Object.keys(colors).forEach(r=>$('rare').add(new Option(r.replace('_PLUS','+').toLowerCase(),r)));
+$('sort').value=prefs.sort;$('rare').value=prefs.rare;$('hide').checked=prefs.hide;
+function setSize(){const m={s:86,m:110,l:150}[prefs.size]||110;document.documentElement.style.setProperty('--min',m+'px');
+ [...$('size').children].forEach(b=>b.className=b.dataset.s==prefs.size?'on':'')}
+setSize();
+CATS.forEach(([k,label])=>{const b=document.createElement('button');b.textContent=label;b.className=k==cat?'on':'';
+ b.onclick=()=>{cat=k;[...$('chips').children].forEach(x=>x.className=x==b?'on':'');load(true)};$('chips').append(b)});
+function params(withPage){const p=new URLSearchParams({cat,q:$('q').value,rare:prefs.rare,sort:prefs.sort,hide:prefs.hide?1:0});
+ if(cat=='favorites')p.set('ids',[...favs].join(','));if(withPage)p.set('page',page);return p}
 function setImg(img,list){let n=0;img.onerror=()=>{if(++n<list.length)img.src=list[n];else{img.onerror=null;img.removeAttribute('src')}};img.src=list[0]}
+function card(x){
+ const el=document.createElement('div');el.className='item';el.style.setProperty('--c',colors[x.rare]||'#555');
+ const img=document.createElement('img');img.loading='lazy';img.alt=x.name;setImg(img,x.img);
+ const p=document.createElement('p');p.textContent=x.name;el.append(img,p);
+ if(x.new){const t=document.createElement('span');t.className='tag';t.textContent='NEW';el.append(t)}
+ if(favs.has(x.id)){const h=document.createElement('span');h.className='heart';h.textContent='\u2665';el.append(h)}
+ el.onclick=()=>open_(x);els.set(x.id,el);return el}
 async function load(reset){
- const mine=++ticket;if(reset)page=0;
- let d;try{d=await(await fetch('/api/items?'+params())).json()}catch(e){$('count').textContent='Server not reachable';return}
+ const mine=++ticket;loading=true;
+ if(reset){page=0;more=false;$('grid').textContent='';els.clear();$('end').textContent='Loading...'}
+ let d;try{d=await(await fetch('/api/items?'+params(true))).json()}catch(e){$('count').textContent='Server not reachable';loading=false;return}
  if(mine!=ticket)return;
- if(reset)$('grid').textContent='';
  $('grid').className=cat=='banners'?'wide':'';
  total=d.total;$('count').textContent=total.toLocaleString()+' items';
- for(const x of d.items){
-  const el=document.createElement('div');el.className='item';el.style.setProperty('--c',colors[x.rare]||'#555');
-  const img=document.createElement('img');img.loading='lazy';img.alt=x.name;setImg(img,x.img);
-  const p=document.createElement('p');p.textContent=x.name;el.append(img,p);
-  if(x.new){const t=document.createElement('span');t.className='tag';t.textContent='NEW';el.append(t)}
-  el.onclick=()=>open_(x);$('grid').append(el)}
- $('more').hidden=(page+1)*d.size>=total}
+ d.items.forEach(x=>$('grid').append(card(x)));
+ more=(page+1)*d.size<total;loading=false;
+ $('end').textContent=more?'Loading more...':total?'End of list':(cat=='favorites'?'No favorites yet. Open an item and tap Favorite.':'Nothing found');
+ checkMore()}
+function checkMore(){if(more&&!loading&&$('end').getBoundingClientRect().top<innerHeight+500){page++;load()}}
+addEventListener('scroll',()=>{checkMore();$('top').style.display=scrollY>800?'block':'none'},{passive:true});
+$('top').onclick=()=>scrollTo({top:0});
 function open_(x){current=x;setImg($('bimg'),x.img);$('bname').textContent=x.name;$('babout').textContent=x.about;
- $('bmeta').textContent=`ID ${x.id} · ${x.rare} · ${x.type} · ${x.icon}`;$('copy').textContent='Copy ID';$('box').showModal()}
+ $('bmeta').textContent='';[`ID ${x.id}`,x.rare.replace('_PLUS','+'),x.type,x.icon].filter(Boolean).forEach(t=>{const s=document.createElement('span');s.textContent=t;$('bmeta').append(s)});
+ $('copy').textContent='Copy ID';favBtn();$('box').showModal()}
+function favBtn(){$('fav').textContent=favs.has(current.id)?'\u2665 Favorited':'\u2661 Favorite'}
+$('fav').onclick=()=>{const id=current.id,el=els.get(id);
+ if(favs.has(id)){favs.delete(id);if(el){const h=el.querySelector('.heart');if(h)h.remove();if(cat=='favorites'){el.remove();$('box').close()}}}
+ else{favs.add(id);if(el&&!el.querySelector('.heart')){const h=document.createElement('span');h.className='heart';h.textContent='\u2665';el.append(h)}}
+ store.set('favs',[...favs]);favBtn()};
 $('close').onclick=()=>$('box').close();
+$('box').addEventListener('click',e=>{if(e.target==$('box'))$('box').close()});
 $('copy').onclick=()=>navigator.clipboard.writeText(current.id).then(()=>$('copy').textContent='Copied');
 $('save').onclick=()=>location.href='/image?id='+current.id;
-$('more').onclick=()=>{page++;load()};
-let timer;$('q').oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>load(true),300)};
-$('rare').onchange=()=>load(true);
+let timer;$('q').oninput=()=>{$('clr').style.display=$('q').value?'block':'none';clearTimeout(timer);timer=setTimeout(()=>load(true),300)};
+$('clr').onclick=()=>{$('q').value='';$('clr').style.display='none';load(true)};
+$('sort').onchange=()=>{prefs.sort=$('sort').value;savePrefs();load(true)};
+$('rare').onchange=()=>{prefs.rare=$('rare').value;savePrefs();load(true)};
+$('hide').onchange=()=>{prefs.hide=$('hide').checked;savePrefs();load(true)};
+$('size').onclick=e=>{const s=e.target.dataset&&e.target.dataset.s;if(s){prefs.size=s;savePrefs();setSize()}};
 $('zip').onclick=()=>{if(!total)return;
- if(total>LIMIT&&!confirm(`ZIP takes the newest ${LIMIT} of ${total}. Continue?`))return;
- location.href='/zip?'+params()};
+ if(total>LIMIT&&!confirm(`ZIP takes the first ${LIMIT} of ${total}. Continue?`))return;
+ location.href='/zip?'+params(false)};
 function toast(t){$('toast').textContent=t;$('toast').className='show';setTimeout(()=>$('toast').className='',4500)}
 function apply(s,manual){
- $('info').textContent=s.total?`${s.total.toLocaleString()} items · auto check every 10 min · last check ${new Date(s.checked*1000).toLocaleTimeString()}`:(s.error||'First download of item list...');
+ $('pt').textContent=(s.total||0).toLocaleString();$('pn').textContent=s.new||0;
+ $('pc').textContent=s.checked?new Date(s.checked*1000).toLocaleTimeString():(s.error||'first download...');
  if(s.total&&s.updated!=stamp){const first=!stamp;stamp=s.updated;load(true);
   if(!first&&s.added)toast(s.added+' new items added!')}
  else if(manual)toast(s.error||'No new items. Library is up to date.')}
@@ -325,19 +418,20 @@ class Handler(BaseHTTPRequestHandler):
         if route.startswith(("/api/", "/zip", "/image")):
             ensure_fresh()
         if route == "/":
-            head = f"<script>const CATS={json.dumps(list(CATS))},LIMIT={ZIP_LIMIT};</script>"
+            head = (f"<script>const CATS={json.dumps([[k, v[0]] for k, v in CATS.items()])},"
+                    f"LIMIT={ZIP_LIMIT};</script>")
             page = PAGE.replace("<script>", head + "<script>", 1)
             self.send(page.encode(), "text/html; charset=utf-8")
         elif route == "/api/status":
             self.json({"total": len(state["items"]), "updated": state["updated"],
                        "checked": state["checked"], "error": state["error"],
-                       "added": state["added"]})
+                       "added": state["added"], "new": len(state["new"])})
         elif route == "/api/check":
             if time.time() - state["checked"] > 20:
                 update()
             self.json({"total": len(state["items"]), "updated": state["updated"],
                        "checked": state["checked"], "error": state["error"],
-                       "added": state["added"]})
+                       "added": state["added"], "new": len(state["new"])})
         elif route == "/api/items":
             found = search(q)
             n = q.get("page", ["0"])[0]
