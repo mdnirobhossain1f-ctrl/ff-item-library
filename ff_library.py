@@ -69,7 +69,7 @@ RARITY = {"WHITE": 0, "GREEN": 1, "BLUE": 2, "PURPLE": 3, "PURPLE_PLUS": 4,
           "ORANGE": 5, "ORANGE_PLUS": 6, "RED": 7}
 
 HIDE_IN_ALL = {"DEBRIS", "TREASUREBOX", "VIRTUAL", "OPTIONAL_BUNDLE"}  # still searchable
-state = {"items": [], "new": set(), "updated": 0, "checked": 0, "error": "", "added": 0}
+state = {"index": {}, "counts": None, "items": [], "new": set(), "updated": 0, "checked": 0, "error": "", "added": 0}
 check_lock = threading.Lock()
 zip_lock = threading.Lock()
 
@@ -105,6 +105,8 @@ def use(items):
         x["_g"] = generic(x)
     items.sort(key=lambda x: (x["_g"], -int(x["itemID"])))
     state["items"] = items
+    state["index"] = {x["itemID"]: x for x in items}
+    state["counts"] = None
 
 
 def load_cache():
@@ -201,6 +203,35 @@ def search(q):
     elif sort == "rare":
         out.sort(key=lambda x: (x["_g"], -RARITY.get(x.get("Rare"), -1), -int(x["itemID"])))
     return out
+
+
+def cat_counts():
+    if state["counts"] is None:
+        out = {"all": len(state["items"]), "new": len(state["new"])}
+        for k, (label, rule) in CATS.items():
+            if rule:
+                out[k] = sum(1 for x in state["items"]
+                             if x.get("collectionType") in rule.get("coll", ())
+                             or x.get("itemType") in rule.get("type", ()))
+        state["counts"] = out
+    return state["counts"]
+
+
+IMG_CACHE = {}
+
+
+def item_image(item_id):
+    """Image bytes for any numeric item ID (also IDs not in the list yet)."""
+    if item_id in IMG_CACHE:
+        return IMG_CACHE[item_id]
+    item = state["index"].get(item_id) or {"itemID": item_id}
+    got = fetch_image(item)
+    if got:
+        if len(IMG_CACHE) > 300:
+            IMG_CACHE.pop(next(iter(IMG_CACHE)))
+        IMG_CACHE[item_id] = got[1]
+        return got[1]
+    return None
 
 
 def image_urls(x):
@@ -423,9 +454,12 @@ status();
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, body, ctype, filename=None, code=200):
+    def send(self, body, ctype, filename=None, code=200, cache=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        if cache:
+            self.send_header("Cache-Control", cache)
         if ctype.startswith(("text/", "application/json")) and \
                 "gzip" in self.headers.get("Accept-Encoding", ""):
             body = gzip.compress(body)
@@ -436,8 +470,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def json(self, obj):
-        self.send(json.dumps(obj).encode(), "application/json")
+    def json(self, obj, code=200):
+        self.send(json.dumps(obj).encode(), "application/json", code=code)
 
     def text(self, msg, code):
         self.send(msg.encode(), "text/plain; charset=utf-8", code=code)
@@ -472,6 +506,10 @@ class Handler(BaseHTTPRequestHandler):
             start = (int(n) if n.isdigit() else 0) * PAGE_SIZE
             self.json({"total": len(found), "size": PAGE_SIZE,
                        "items": [public(x) for x in found[start:start + PAGE_SIZE]]})
+        elif route == "/api/cats":
+            self.json(cat_counts())
+        elif route.startswith(("/api/img", "/api/image", "/api/item/")):
+            self.api_item(route, q)
         elif route == "/image":
             wanted = q.get("id", [""])[0]
             item = next((x for x in state["items"] if x["itemID"] == wanted), None)
@@ -484,6 +522,24 @@ class Handler(BaseHTTPRequestHandler):
             self.send_zip(q)
         else:
             self.text("Not found", 404)
+
+    def api_item(self, route, q):
+        """/api/img/{id}.png  /api/img?id=  /api/item/{id}"""
+        tail = route.rsplit("/", 1)[-1]
+        item_id = (q.get("id", [""])[0] or tail).removesuffix(".png")
+        if not (item_id.isdigit() and len(item_id) <= 12):
+            return self.json({"error": "Use a numeric item ID, like /api/img/100000001.png"}, 400)
+        if route.startswith("/api/item/"):
+            item = state["index"].get(item_id)
+            if not item:
+                return self.json({"error": "Item not found"}, 404)
+            return self.json(public(item))
+        data = item_image(item_id)
+        if data:
+            kind = "image/webp" if data[8:12] == b"WEBP" else "image/png"
+            self.send(data, kind, cache="public, max-age=86400, s-maxage=604800")
+        else:
+            self.json({"error": "No image for this ID"}, 404)
 
     def send_zip(self, q):
         if not zip_lock.acquire(blocking=False):
