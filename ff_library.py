@@ -50,7 +50,7 @@ PORT = int(os.environ.get("PORT", "8000"))
 UPDATE_EVERY = 600           # auto check every 10 minutes
 PAGE_SIZE = 60
 SERVERLESS = bool(os.environ.get("VERCEL"))
-ZIP_LIMIT = 100 if SERVERLESS else 500   # images per ZIP (Vercel allows 4.5 MB replies)
+ZIP_LIMIT = int(os.environ.get("ZIP_LIMIT", "100" if SERVERLESS else "0"))  # 0 = no limit (Vercel allows only 4.5 MB replies)
 CACHE = "/tmp/ff_cache" if SERVERLESS else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "ff_cache")
 
@@ -88,7 +88,7 @@ RARITY = {"WHITE": 0, "GREEN": 1, "BLUE": 2, "PURPLE": 3, "PURPLE_PLUS": 4,
 HIDE_IN_ALL = {"DEBRIS", "TREASUREBOX", "VIRTUAL", "OPTIONAL_BUNDLE"}  # still searchable
 state = {"index": {}, "counts": None, "items": [], "new": set(), "updated": 0, "checked": 0, "error": "", "added": 0}
 check_lock = threading.Lock()
-zip_lock = threading.Lock()
+zip_lock = threading.BoundedSemaphore(2)   # at most 2 big ZIPs at once
 
 
 def get(url, headers=None):
@@ -280,7 +280,9 @@ def public(x):
 def fetch_image(x):
     for url in image_urls(x):
         try:
-            return f'{x["itemID"]}.png', get(url)[0]
+            data = get(url)[0]
+            ext = "webp" if data[8:12] == b"WEBP" else "png"
+            return f'{x["itemID"]}.{ext}', data
         except Exception:
             pass
     return None
@@ -370,12 +372,12 @@ Image by ID: <code>/api/img/{id}.png</code></footer></div>
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const RARITY=['WHITE','GREEN','BLUE','PURPLE','PURPLE_PLUS','ORANGE','ORANGE_PLUS','RED'];
-const prefs=Object.assign({size:'m',sort:'new',hide:true,rare:''},store.get('prefs',{}));
+const prefs=Object.assign({size:'m',sort:'new',hide:false,rare:''},store.get('prefs2',{}));
 let favs=new Set(store.get('favs',[]));
 let cat='all',page=0,total=0,ticket=0,current,stamp=0,loading=false,more=false;
 const els=new Map();
 const imgUrl=id=>`${location.origin}/api/img/${id}.png`;
-const save=()=>store.set('prefs',prefs);
+const save=()=>store.set('prefs2',prefs);
 function toast(t){const e=$('toast');e.textContent=t;e.className='show';clearTimeout(toast.t);toast.t=setTimeout(()=>e.className='',3500)}
 function copy(t,msg){navigator.clipboard.writeText(t).then(()=>toast(msg),()=>toast('Copy failed'))}
 RARITY.forEach(r=>$('rare').add(new Option(r.replace('_PLUS','+').toLowerCase().replace(/^./,c=>c.toUpperCase()),r)));
@@ -431,7 +433,9 @@ $('rare').onchange=()=>{prefs.rare=$('rare').value;save();load(true)};
 $('hide').onchange=()=>{prefs.hide=$('hide').checked;save();load(true)};
 $('size').onchange=()=>{prefs.size=$('size').value;save();setSize()};
 $('zip').onclick=()=>{if(!total)return;
- if(total>LIMIT&&!confirm(`The ZIP holds the first ${LIMIT} of ${total} items. Continue?`))return;
+ if(LIMIT&&total>LIMIT){if(!confirm(`The ZIP holds the first ${LIMIT} of ${total} items. Continue?`))return}
+ else if(total>1000&&!confirm(`This downloads about ${total.toLocaleString()} images as one ZIP and can take a long time. Keep this page open. Continue?`))return;
+ toast("ZIP download started");
  location.href='/zip?'+params(false)};
 function apply(s,manual){
  $('total').textContent=s.total?s.total.toLocaleString()+' items':(s.error||'Downloading item list...');
@@ -536,21 +540,66 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_zip(self, q):
         if not zip_lock.acquire(blocking=False):
-            return self.text("Another ZIP is being made. Try again soon.", 429)
+            return self.text("Too many ZIPs are being made right now. Try again soon.", 429)
         try:
-            buf, count = io.BytesIO(), 0
-            with ThreadPoolExecutor(12) as pool, zipfile.ZipFile(buf, "w") as z:
-                for got in pool.map(fetch_image, search(q)[:ZIP_LIMIT]):
-                    if got:
-                        z.writestr(*got)
-                        count += 1
-            if not count:
-                return self.text("No images found", 404)
             cat = q.get("cat", ["all"])[0]
             cat = cat if cat in CATS else "all"
-            self.send(buf.getvalue(), "application/zip", f"NIROBxBANNERS_{cat}.zip")
+            items = search(q)
+            if ZIP_LIMIT:
+                items = items[:ZIP_LIMIT]
+                return self.zip_in_memory(items, cat)
+            self.zip_stream(items, cat)
         finally:
             zip_lock.release()
+
+    def zip_in_memory(self, items, cat):
+        """Small ZIP, sent in one piece (used on Vercel)."""
+        buf, count = io.BytesIO(), 0
+        with ThreadPoolExecutor(12) as pool, zipfile.ZipFile(buf, "w") as z:
+            for got in pool.map(fetch_image, items):
+                if got:
+                    z.writestr(*got)
+                    count += 1
+        if not count:
+            return self.text("No images found", 404)
+        self.send(buf.getvalue(), "application/zip", f"NIROBxBANNERS_{cat}.zip")
+
+    def zip_stream(self, items, cat):
+        """Full ZIP, written while images download, so memory stays small."""
+        class Out:                       # no tell/seek: zipfile then streams
+            def __init__(self, f):
+                self.f = f
+            def write(self, b):
+                self.f.write(b)
+                return len(b)
+            def flush(self):
+                self.f.flush()
+
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", f'attachment; filename="NIROBxBANNERS_{cat}.zip"')
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        missing, count = [], 0
+        try:
+            with ThreadPoolExecutor(16) as pool, zipfile.ZipFile(Out(self.wfile), "w", zipfile.ZIP_STORED) as z:
+                for n in range(0, len(items), 64):
+                    batch = items[n:n + 64]
+                    for x, got in zip(batch, pool.map(fetch_image, batch)):
+                        if got:
+                            info = zipfile.ZipInfo(got[0], time.localtime()[:6])
+                            info.compress_type = zipfile.ZIP_STORED
+                            z.writestr(info, got[1])
+                            count += 1
+                        else:
+                            missing.append(x["itemID"])
+                if missing:
+                    z.writestr("missing_ids.txt", "No image found for these item IDs:\n" + "\n".join(missing))
+            print(f"ZIP {cat}: {count} images, {len(missing)} missing")
+        except (BrokenPipeError, ConnectionResetError):
+            print("ZIP cancelled by the browser")
 
     def log_message(self, *args):
         pass
