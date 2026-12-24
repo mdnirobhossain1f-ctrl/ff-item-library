@@ -1,12 +1,4 @@
-#!/usr/bin/env python3
-"""NIROB FF Library: an auto-updating Free Fire item website.
-
-Run:    python ff_library.py
-Open:   http://127.0.0.1:8000
-No extra packages needed.
-
-Item list: 0xMe/ItemID2 (non-commercial use, credit the creator).
-"""
+"""Telegram @MT_0G"""
 import gzip
 import io
 import json
@@ -21,13 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
 GH = "https://raw.githubusercontent.com/"
-# Item lists, tried in order. If the first is down, the next one is used.
 DATA_URLS = [
     GH + "0xMe/ItemID2/main/assets/data/itemData.json",
     GH + "jinix6/ItemID/main/assets/data/itemData.json",
 ]
 BANNERS = GH + "90xExe/FreeFireAllIconBy90x/main/BANNERS/"
-# Item images by ID, tried in order ({} is the item ID).
 ID_SOURCES = [
     GH + "ShahGCreator/icon/main/PNG/{}.png",
     GH + "KingofGames02/Free-Fire-Items-Library/main/ff-icons/{}.png",
@@ -36,9 +26,7 @@ ID_SOURCES = [
     GH + "xkufa/itemsxkufa/main/PNG/{}.png",
     GH + "AfnanTawsif/ff-catalog/main/Item-icons/{}.webp",
 ]
-# Item images by icon name.
 PNGS = GH + "0xme/ff-resources/refs/heads/main/pngs/300x300/"
-# Last resort mirrors.
 CDN_SOURCES = [
     "https://cdn.jsdelivr.net/gh/ShahGCreator/icon@main/PNG/{}.png",
     "https://cdn.jsdelivr.net/gh/Shahilali5/FFICONS@main/PNG/{}.png",
@@ -47,14 +35,13 @@ CDN_SOURCES = [
 
 HOST = os.environ.get("HOST", "0.0.0.0" if "PORT" in os.environ else "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
-UPDATE_EVERY = 600           # auto check every 10 minutes
+UPDATE_EVERY = 600
 PAGE_SIZE = 60
 SERVERLESS = bool(os.environ.get("VERCEL"))
-ZIP_LIMIT = int(os.environ.get("ZIP_LIMIT", "100" if SERVERLESS else "0"))  # 0 = no limit (Vercel allows only 4.5 MB replies)
+ZIP_LIMIT = int(os.environ.get("ZIP_LIMIT", "100" if SERVERLESS else "0"))
 CACHE = "/tmp/ff_cache" if SERVERLESS else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "ff_cache")
 
-# key: (label, {"coll": collectionType values, "type": itemType values})
 CATS = {
     "all": ("All", None),
     "favorites": ("Favorites", None),
@@ -85,10 +72,10 @@ CATS = {
 RARITY = {"WHITE": 0, "GREEN": 1, "BLUE": 2, "PURPLE": 3, "PURPLE_PLUS": 4,
           "ORANGE": 5, "ORANGE_PLUS": 6, "RED": 7}
 
-HIDE_IN_ALL = {"DEBRIS", "TREASUREBOX", "VIRTUAL", "OPTIONAL_BUNDLE"}  # still searchable
+HIDE_IN_ALL = {"DEBRIS", "TREASUREBOX", "VIRTUAL", "OPTIONAL_BUNDLE"}
 state = {"index": {}, "counts": None, "items": [], "new": set(), "updated": 0, "checked": 0, "error": "", "added": 0}
 check_lock = threading.Lock()
-zip_lock = threading.BoundedSemaphore(2)   # at most 2 big ZIPs at once
+zip_lock = threading.BoundedSemaphore(2)
 
 
 def get(url, headers=None):
@@ -113,7 +100,6 @@ def write_file(name, data):
 
 
 def use(items):
-    # Generic items that share one placeholder icon (like the red box) go last.
     counts = {}
     for x in items:
         counts[x.get("icon")] = counts.get(x.get("icon"), 0) + 1
@@ -137,7 +123,6 @@ def load_cache():
 
 
 def update():
-    """Download the item list only if it changed."""
     with check_lock:
         _update()
 
@@ -183,7 +168,6 @@ def _update():
 
 
 def ensure_fresh():
-    """On Vercel there is no background thread, so check on requests instead."""
     if not SERVERLESS:
         return
     if not state["items"]:
@@ -246,7 +230,6 @@ IMG_CACHE = {}
 
 
 def item_image(item_id):
-    """Image bytes for any numeric item ID (also IDs not in the list yet)."""
     if item_id in IMG_CACHE:
         return IMG_CACHE[item_id]
     item = state["index"].get(item_id) or {"itemID": item_id}
@@ -476,7 +459,6 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        # On Vercel the real address arrives as ?path=/... (see vercel.json)
         route = q.pop("path", [None])[0] or url.path
         if route in ("/api/index", "/api/index.py", ""):
             route = "/"
@@ -521,7 +503,6 @@ class Handler(BaseHTTPRequestHandler):
             self.text("Not found", 404)
 
     def api_item(self, route, q):
-        """/api/img/{id}.png  /api/img?id=  /api/item/{id}"""
         tail = route.rsplit("/", 1)[-1]
         item_id = (q.get("id", [""])[0] or tail).removesuffix(".png")
         if not (item_id.isdigit() and len(item_id) <= 12):
@@ -553,7 +534,6 @@ class Handler(BaseHTTPRequestHandler):
             zip_lock.release()
 
     def zip_in_memory(self, items, cat):
-        """Small ZIP, sent in one piece (used on Vercel)."""
         buf, count = io.BytesIO(), 0
         with ThreadPoolExecutor(12) as pool, zipfile.ZipFile(buf, "w") as z:
             for got in pool.map(fetch_image, items):
@@ -565,8 +545,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(buf.getvalue(), "application/zip", f"NIROBxBANNERS_{cat}.zip")
 
     def zip_stream(self, items, cat):
-        """Full ZIP, written while images download, so memory stays small."""
-        class Out:                       # no tell/seek: zipfile then streams
+        class Out:
             def __init__(self, f):
                 self.f = f
             def write(self, b):
