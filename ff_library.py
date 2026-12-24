@@ -291,7 +291,7 @@ def fetch_image(x):
 PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0f0f0f">
-<title>Free Fire Item Library</title><style>
+<title>KENJI FF Item Library</title><style>
 :root{--bg:#0f0f0f;--panel:#171717;--well:#0a0a0a;--line:#2c2c2c;--text:#e8e8e8;--mute:#8c8c8c;--min:128px}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;min-height:100vh}
@@ -351,7 +351,7 @@ footer code{font:12px ui-monospace,Consolas,monospace;color:var(--text)}
  .tools .count{width:100%}
 }
 </style></head><body><div class="wrap">
-<header><h1>Free Fire Item Library</h1><span id="total"></span></header>
+<header><h1>KENJI FF Item Library</h1><span id="total"></span></header>
 <div class="top"><div class="search"><input id="q" type="search" placeholder="Search by name, icon or item ID" autocomplete="off"><button id="clr" aria-label="Clear">&times;</button></div>
 <nav class="tabs" id="tabs"></nav></div>
 <div class="tools"><span class="count" id="count"></span>
